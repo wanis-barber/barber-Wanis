@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barber Wanis</title>
+<style>
+:root{--bg:#111;--card:#1c1c1e;--gold:#d4a24c;--text:#f5f5f5;--muted:#9a9a9a;--ok:#2ecc71;--bad:#e74c3c}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+.wrap{max-width:460px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+h1{font-size:22px;margin:0;color:var(--gold)}
+.lang{background:none;border:1px solid var(--gold);color:var(--gold);border-radius:8px;padding:6px 12px;font-size:14px;cursor:pointer}
+.card{background:var(--card);border-radius:16px;padding:18px;margin-bottom:16px}
+label{display:block;margin:12px 0 6px;font-size:14px;color:var(--muted)}
+input,select{width:100%;padding:13px;border-radius:10px;border:1px solid #333;background:#111;color:var(--text);font-size:16px}
+.main{display:block;width:100%;margin-top:18px;padding:14px;border:0;border-radius:12px;background:var(--gold);color:#111;font-size:17px;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+.main:disabled{opacity:.5}
+.main.alt{background:#2a2a2d;color:var(--text)}
+.status{padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:16px}
+.status.open{background:#12301f;color:var(--ok)}
+.status.closed{background:#3a1717;color:var(--bad)}
+.err{color:var(--bad);font-size:14px;min-height:18px;margin:10px 0 0}
+.center{text-align:center}
+.lbl{color:var(--muted);font-size:14px}
+.big{font-size:72px;font-weight:800;color:var(--gold);line-height:1.1}
+.msg{font-size:20px;font-weight:700;margin:14px 0}
+.msg.ok{color:var(--ok)}
+.msg.bad{color:var(--bad)}
+.now{margin-top:16px;padding-top:14px;border-top:1px solid #333;color:var(--muted)}
+.now b{color:var(--text);font-size:20px}
+.turn{animation:pulse 1s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(46,204,113,.25)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Barber Wanis ✂️</h1>
+    <button class="lang" id="langBtn"></button>
+  </header>
+
+  <div id="openStatus" class="status"></div>
+
+  <div id="formView" class="card">
+    <label id="lName"></label>
+    <input id="name" maxlength="40" autocomplete="name">
+    <label id="lPhone"></label>
+    <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0665 00 00 00">
+    <label id="lService"></label>
+    <select id="service"></select>
+    <button class="main" id="joinBtn"></button>
+    <p class="err" id="err"></p>
+  </div>
+
+  <div id="ticketView" class="card center" hidden></div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, doc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ====== الإعدادات (عدّلها هنا) ====== */
+const CONFIG = {
+  whatsapp: "213665644850",
+  openDays: [6, 0, 1, 2, 3, 4],   // 0=الأحد ... 6=السبت ، الجمعة (5) عطلة
+  openHour: 9,
+  closeHour: 20,
+  services: [
+    { id: "haircut", ar: "قص الشعر", fr: "Coupe de cheveux", price: 300 }
+    // لإضافة خدمة: { id: "beard", ar: "حلاقة لحية", fr: "Barbe", price: 200 },
+  ]
+};
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBAc8tEcvS1hqshIFU4dB6lopH0E6-1y4Q",
+  authDomain: "barber-wanis.firebaseapp.com",
+  projectId: "barber-wanis",
+  storageBucket: "barber-wanis.firebasestorage.app",
+  messagingSenderId: "661711164216",
+  appId: "1:661711164216:web:ec6616537aed9529e3e7cd"
+};
+/* ==================================== */
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+const TXT = {
+  ar: {
+    name: "الاسم", phone: "رقم الهاتف", service: "الخدمة", join: "احجز دوري",
+    open: "المحل مفتوح الآن ✅",
+    closed: "المحل مغلق الآن ⛔ — أوقات العمل: السبت إلى الخميس، {o}:00 - {c}:00",
+    yourNumber: "رقمك", serving: "الرقم الجاري الآن",
+    ahead1: "أمامك شخص واحد", ahead: "أمامك {n} أشخاص",
+    next: "أنت التالي! استعد ⏳", turn: "جاء دورك الآن! تفضّل 🎉",
+    done: "تمت خدمتك. شكراً لزيارتك 🙏", cancelled: "تم إلغاء حجزك",
+    wa: "أرسل التأكيد لصاحب المحل عبر واتساب", newB: "حجز جديد",
+    loading: "جاري التحميل...", errName: "أدخل اسمك", errPhone: "أدخل رقم هاتف صحيح",
+    errGen: "حدث خطأ، حاول مرة أخرى", currency: "دج", none: "—"
+  },
+  fr: {
+    name: "Nom", phone: "Téléphone", service: "Service", join: "Prendre mon tour",
+    open: "Le salon est ouvert ✅",
+    closed: "Le salon est fermé ⛔ — Horaires : samedi à jeudi, {o}h - {c}h",
+    yourNumber: "Votre numéro", serving: "Numéro en cours",
+    ahead1: "Il y a 1 personne avant vous", ahead: "Il y a {n} personnes avant vous",
+    next: "C'est bientôt à vous ! Préparez-vous ⏳", turn: "C'est votre tour ! 🎉",
+    done: "Terminé. Merci de votre visite 🙏", cancelled: "Votre réservation a été annulée",
+    wa: "Envoyer la confirmation sur WhatsApp", newB: "Nouvelle réservation",
+    loading: "Chargement...", errName: "Entrez votre nom", errPhone: "Entrez un numéro valide",
+    errGen: "Une erreur est survenue, réessayez", currency: "DA", none: "—"
+  }
+};
+
+let lang = localStorage.getItem("lang") || "ar";
+const t = k => TXT[lang][k];
+const $ = id => document.getElementById(id);
+
+function algiersNow() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Algiers", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", weekday: "short", hour12: false
+  }).formatToParts(new Date());
+  const g = k => parts.find(p => p.type === k).value;
+  const wd = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[g("weekday")];
+  return { day: `${g("year")}-${g("month")}-${g("day")}`, wd, hour: parseInt(g("hour"), 10) % 24 };
+}
+const isOpen = () => {
+  const n = algiersNow();
+  return CONFIG.openDays.includes(n.wd) && n.hour >= CONFIG.openHour && n.hour < CONFIG.closeHour;
+};
+
+let dayState = null, loaded = false, lastKind = "";
+const today = algiersNow().day;
+
+onSnapshot(doc(db, "days", today), snap => {
+  dayState = snap.exists() ? snap.data() : null;
+  loaded = true;
+  renderTicket();
+}, () => { loaded = true; renderTicket(); });
+
+const getTicket = () => {
+  try {
+    const tk = JSON.parse(localStorage.getItem("ticket"));
+    if (tk && tk.day === today) return tk;
+    localStorage.removeItem("ticket");
+  } catch (e) {}
+  return null;
+};
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  $("langBtn").textContent = lang === "ar" ? "Français" : "العربية";
+  $("lName").textContent = t("name");
+  $("lPhone").textContent = t("phone");
+  $("lService").textContent = t("service");
+  $("joinBtn").textContent = t("join");
+  $("service").innerHTML = "";
+  CONFIG.services.forEach(s => {
+    const o = document.createElement("option");
+    o.value = s.id;
+    o.textContent = `${s[lang]} - ${s.price} ${t("currency")}`;
+    $("service").appendChild(o);
+  });
+  updateOpen();
+  renderTicket();
+}
+
+function updateOpen() {
+  const el = $("openStatus");
+  const open = isOpen();
+  el.className = "status " + (open ? "open" : "closed");
+  el.textContent = open ? t("open") : t("closed").replace("{o}", CONFIG.openHour).replace("{c}", CONFIG.closeHour);
+  $("joinBtn").disabled = !open;
+}
+
+function renderTicket() {
+  const tk = getTicket();
+  $("formView").hidden = !!tk;
+  $("ticketView").hidden = !tk;
+  if (!tk) return;
+  const view = $("ticketView");
+  if (!loaded) { view.textContent = t("loading"); return; }
+
+  const d = dayState || { waiting: [], cancelled: [], serving: 0 };
+  const waiting = d.waiting || [], cancelled = d.cancelled || [];
+  const ahead = waiting.filter(n => n < tk.number).length;
+  let kind, msg, cls = "";
+
+  if (cancelled.includes(tk.number)) { kind = "cancelled"; msg = t("cancelled"); cls = "bad"; }
+  else if (d.serving === tk.number) { kind = "turn"; msg = t("turn"); cls = "ok"; }
+  else if (waiting.includes(tk.number)) {
+    kind = "wait";
+    msg = ahead === 0 ? t("next") : ahead === 1 ? t("ahead1") : t("ahead").replace("{n}", ahead);
+  } else { kind = "done"; msg = t("done"); }
+
+  if (kind === "turn" && lastKind !== "turn" && navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 600]);
+  lastKind = kind;
+
+  view.innerHTML = `
+    <div class="lbl">${t("yourNumber")}</div>
+    <div class="big ${kind === "turn" ? "turn" : ""}">${tk.number}</div>
+    <div class="msg ${cls}">${msg}</div>
+    <div class="now">${t("serving")}: <b>${d.serving || t("none")}</b></div>
+    <div id="ticketActions"></div>`;
+
+  const act = $("ticketActions");
+  if (kind === "wait" && !tk.waSent) {
+    const a = document.createElement("a");
+    a.className = "main";
+    a.textContent = t("wa");
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.href = waLink(tk);
+    a.onclick = () => { tk.waSent = true; localStorage.setItem("ticket", JSON.stringify(tk)); };
+    act.appendChild(a);
+  }
+  if (kind === "done" || kind === "cancelled") {
+    const b = document.createElement("button");
+    b.className = "main alt";
+    b.textContent = t("newB");
+    b.onclick = () => { localStorage.removeItem("ticket"); lastKind = ""; renderTicket(); };
+    act.appendChild(b);
+  }
+}
+
+function waLink(tk) {
+  const svc = CONFIG.services.find(s => s.id === tk.service) || CONFIG.services[0];
+  const text = `حجز جديد ✂️\nالاسم: ${tk.name}\nالهاتف: ${tk.phone}\nالخدمة: ${svc.ar} (${svc.price} دج)\nرقم الدور: ${tk.number}`;
+  return `https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(text)}`;
+}
+
+async function join(name, phone, service) {
+  const day = algiersNow().day;
+  const dref = doc(db, "days", day);
+  let number;
+  await runTransaction(db, async tx => {
+    const s = await tx.get(dref);
+    const d = s.exists() ? s.data() : { last: 0, serving: 0, waiting: [], cancelled: [] };
+    number = d.last + 1;
+    tx.set(dref, { ...d, last: number, waiting: [...(d.waiting || []), number] });
+    tx.set(doc(db, "tickets", `${day}_${number}`), {
+      day, number, name, phone, service, status: "waiting", createdAt: Date.now()
+    });
+  });
+  return { day, number };
+}
+
+$("joinBtn").onclick = async () => {
+  const name = $("name").value.trim();
+  const phone = $("phone").value.trim();
+  const err = $("err");
+  err.textContent = "";
+  if (!name) { err.textContent = t("errName"); return; }
+  if (!/^[0-9+ ]{8,15}$/.test(phone)) { err.textContent = t("errPhone"); return; }
+  if (!isOpen()) { updateOpen(); return; }
+  $("joinBtn").disabled = true;
+  try {
+    const r = await join(name, phone, $("service").value);
+    localStorage.setItem("ticket", JSON.stringify({ ...r, name, phone, service: $("service").value }));
+    renderTicket();
+  } catch (e) {
+    console.error(e);
+    err.textContent = t("errGen");
+  }
+  updateOpen();
+};
+
+$("langBtn").onclick = () => {
+  lang = lang === "ar" ? "fr" : "ar";
+  localStorage.setItem("lang", lang);
+  applyLang();
+};
+
+applyLang();
+setInterval(updateOpen, 60000);
+</script>
+</body>
+</html>

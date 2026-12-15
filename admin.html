@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>لوحة التحكم</title>
+<style>
+:root{--bg:#111;--card:#1c1c1e;--gold:#d4a24c;--text:#f5f5f5;--muted:#9a9a9a;--ok:#2ecc71;--bad:#e74c3c}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+.wrap{max-width:520px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+h1{font-size:20px;margin:0;color:var(--gold)}
+h2{font-size:16px;margin:0 0 10px;color:var(--muted);font-weight:600}
+.card{background:var(--card);border-radius:16px;padding:18px;margin-bottom:16px}
+input{width:100%;padding:13px;border-radius:10px;border:1px solid #333;background:#111;color:var(--text);font-size:16px;margin-top:10px}
+button{cursor:pointer;font-family:inherit}
+.main{display:block;width:100%;margin-top:14px;padding:15px;border:0;border-radius:12px;background:var(--gold);color:#111;font-size:18px;font-weight:700}
+.main.alt{background:#2a2a2d;color:var(--text);font-size:16px}
+.main:disabled{opacity:.5}
+.small{background:none;border:1px solid #444;color:var(--muted);border-radius:8px;padding:6px 12px;font-size:14px}
+.small.bad{border-color:var(--bad);color:var(--bad)}
+.err{color:var(--bad);font-size:14px;min-height:18px;margin:10px 0 0}
+.center{text-align:center}
+.big{font-size:64px;font-weight:800;color:var(--gold);line-height:1.1}
+.muted{color:var(--muted);font-size:14px}
+.row{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid #2c2c2e}
+.row:first-of-type{border-top:0}
+.num{background:var(--gold);color:#111;font-weight:800;border-radius:10px;min-width:42px;height:42px;display:flex;align-items:center;justify-content:center;font-size:18px}
+.info{flex:1;min-width:0}
+.info b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info a{color:var(--muted);font-size:14px;text-decoration:none}
+.links a{margin-inline-end:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div id="loginView" class="card" hidden>
+    <h1>دخول صاحب المحل</h1>
+    <input id="email" type="email" placeholder="البريد الإلكتروني" autocomplete="username">
+    <input id="pass" type="password" placeholder="كلمة المرور" autocomplete="current-password">
+    <button class="main" id="loginBtn">دخول</button>
+    <p class="err" id="loginErr"></p>
+  </div>
+
+  <div id="appView" hidden>
+    <header>
+      <h1>لوحة التحكم ✂️</h1>
+      <button class="small" id="logoutBtn">خروج</button>
+    </header>
+
+    <div class="card center">
+      <div class="muted">الزبون الحالي</div>
+      <div class="big" id="servingNum">—</div>
+      <div id="servingName" style="font-size:18px;margin-top:6px"></div>
+      <div class="muted" id="servingLinks" style="margin-top:6px"></div>
+      <button class="main" id="nextBtn">التالي ◀</button>
+      <p class="err" id="appErr"></p>
+    </div>
+
+    <div class="card">
+      <h2>إضافة زبون حاضر في المحل</h2>
+      <input id="walkName" placeholder="الاسم" maxlength="40">
+      <button class="main alt" id="walkBtn">إضافة إلى الدور</button>
+    </div>
+
+    <div class="card">
+      <h2 id="waitTitle">في الانتظار</h2>
+      <div id="list"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, doc, collection, query, where, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBAc8tEcvS1hqshIFU4dB6lopH0E6-1y4Q",
+  authDomain: "barber-wanis.firebaseapp.com",
+  projectId: "barber-wanis",
+  storageBucket: "barber-wanis.firebasestorage.app",
+  messagingSenderId: "661711164216",
+  appId: "1:661711164216:web:ec6616537aed9529e3e7cd"
+};
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+const $ = id => document.getElementById(id);
+
+function algiersDay() {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Algiers", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const g = k => p.find(x => x.type === k).value;
+  return `${g("year")}-${g("month")}-${g("day")}`;
+}
+const DAY = algiersDay();
+const dref = doc(db, "days", DAY);
+const tref = n => doc(db, "tickets", `${DAY}_${n}`);
+
+let state = { last: 0, serving: 0, waiting: [], cancelled: [] };
+let tickets = [];
+let unsubs = [];
+
+onAuthStateChanged(auth, user => {
+  $("loginView").hidden = !!user;
+  $("appView").hidden = !user;
+  unsubs.forEach(u => u()); unsubs = [];
+  if (!user) return;
+  unsubs.push(onSnapshot(dref, s => {
+    state = s.exists() ? s.data() : { last: 0, serving: 0, waiting: [], cancelled: [] };
+    render();
+  }));
+  unsubs.push(onSnapshot(query(collection(db, "tickets"), where("day", "==", DAY)), s => {
+    tickets = s.docs.map(x => x.data()).sort((a, b) => a.number - b.number);
+    render();
+  }, e => { $("appErr").textContent = "تعذّر تحميل الطلبات (تحقق من قواعد Firestore)"; console.error(e); }));
+});
+
+$("loginBtn").onclick = async () => {
+  $("loginErr").textContent = "";
+  try {
+    await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
+  } catch (e) {
+    $("loginErr").textContent = "البريد أو كلمة المرور غير صحيحة";
+  }
+};
+$("logoutBtn").onclick = () => signOut(auth);
+
+function digits(p) {
+  let d = String(p || "").replace(/\D/g, "");
+  if (d.startsWith("0")) d = "213" + d.slice(1);
+  return d;
+}
+function linksFor(tk, container) {
+  container.textContent = "";
+  if (!tk || !tk.phone) return;
+  const d = digits(tk.phone);
+  const mk = (href, text) => {
+    const a = document.createElement("a");
+    a.href = href; a.textContent = text; a.target = "_blank"; a.rel = "noopener";
+    container.appendChild(a);
+  };
+  mk("tel:+" + d, "📞 " + tk.phone);
+  mk("https://wa.me/" + d, "💬 واتساب");
+  container.className = "muted links";
+}
+
+function render() {
+  const serving = tickets.find(x => x.status === "serving");
+  const waiting = tickets.filter(x => x.status === "waiting");
+
+  $("servingNum").textContent = serving ? serving.number : "—";
+  $("servingName").textContent = serving ? serving.name : "";
+  linksFor(serving, $("servingLinks"));
+  $("waitTitle").textContent = `في الانتظار (${waiting.length})`;
+  $("nextBtn").textContent = waiting.length || !serving ? "التالي ◀" : "إنهاء الزبون الحالي ✔";
+  $("nextBtn").disabled = !waiting.length && !serving;
+
+  const list = $("list");
+  list.textContent = "";
+  if (!waiting.length) {
+    const p = document.createElement("div");
+    p.className = "muted"; p.textContent = "لا يوجد أحد في الانتظار";
+    list.appendChild(p);
+    return;
+  }
+  waiting.forEach(tk => {
+    const row = document.createElement("div"); row.className = "row";
+    const num = document.createElement("div"); num.className = "num"; num.textContent = tk.number;
+    const info = document.createElement("div"); info.className = "info";
+    const b = document.createElement("b"); b.textContent = tk.name;
+    const lk = document.createElement("div"); linksFor(tk, lk);
+    info.append(b, lk);
+    const x = document.createElement("button"); x.className = "small bad"; x.textContent = "إلغاء";
+    x.onclick = () => cancel(tk.number, tk.name);
+    row.append(num, info, x);
+    list.appendChild(row);
+  });
+}
+
+async function next() {
+  $("nextBtn").disabled = true;
+  $("appErr").textContent = "";
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(dref);
+      if (!s.exists()) return;
+      const d = s.data();
+      const prev = d.serving || 0;
+      const waiting = d.waiting || [];
+      const ps = prev ? await tx.get(tref(prev)) : null;
+      const n = waiting[0];
+      let ns = null;
+      if (n !== undefined) ns = await tx.get(tref(n));
+      if (ps && ps.exists() && ps.data().status === "serving") tx.update(tref(prev), { status: "done" });
+      if (n !== undefined) {
+        tx.update(dref, { serving: n, waiting: waiting.slice(1) });
+        if (ns && ns.exists()) tx.update(tref(n), { status: "serving" });
+      } else {
+        tx.update(dref, { serving: d.last });
+      }
+    });
+  } catch (e) { console.error(e); $("appErr").textContent = "حدث خطأ، حاول مجدداً"; }
+  render();
+}
+$("nextBtn").onclick = next;
+
+async function cancel(n, name) {
+  if (!confirm(`إلغاء حجز ${name} (رقم ${n})؟`)) return;
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(dref);
+      const d = s.data();
+      tx.update(dref, { waiting: (d.waiting || []).filter(x => x !== n), cancelled: [...(d.cancelled || []), n] });
+      tx.update(tref(n), { status: "cancelled" });
+    });
+  } catch (e) { console.error(e); $("appErr").textContent = "حدث خطأ، حاول مجدداً"; }
+}
+
+$("walkBtn").onclick = async () => {
+  const name = $("walkName").value.trim();
+  if (!name) return;
+  $("walkBtn").disabled = true;
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(dref);
+      const d = s.exists() ? s.data() : { last: 0, serving: 0, waiting: [], cancelled: [] };
+      const number = d.last + 1;
+      tx.set(dref, { ...d, last: number, waiting: [...(d.waiting || []), number] });
+      tx.set(tref(number), { day: DAY, number, name, phone: "", service: "haircut", status: "waiting", createdAt: Date.now() });
+    });
+    $("walkName").value = "";
+  } catch (e) { console.error(e); $("appErr").textContent = "حدث خطأ، حاول مجدداً"; }
+  $("walkBtn").disabled = false;
+};
+</script>
+</body>
+</html>
